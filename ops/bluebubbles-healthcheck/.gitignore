@@ -1,0 +1,3 @@
+# Never commit real config (contains the server password) or logs.
+config.env
+*.log

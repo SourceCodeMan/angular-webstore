@@ -1,0 +1,16 @@
+# systemd timer unit: runs the BlueBubbles health check hourly.
+# See bluebubbles-healthcheck.service for install instructions.
+
+[Unit]
+Description=Run BlueBubbles health check hourly
+
+[Timer]
+# Top of every hour.
+OnCalendar=hourly
+# If the server was asleep/off at the scheduled time, run as soon as it's back.
+Persistent=true
+# Spread the run by up to 60s to avoid hammering exactly on the hour.
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

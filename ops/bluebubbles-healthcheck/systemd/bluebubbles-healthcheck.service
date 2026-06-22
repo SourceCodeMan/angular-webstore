@@ -1,0 +1,26 @@
+# systemd service unit for the BlueBubbles health check.
+# Pair with bluebubbles-healthcheck.timer for hourly runs.
+#
+# Install (as root):
+#   sudo cp bluebubbles-healthcheck.service /etc/systemd/system/
+#   sudo cp bluebubbles-healthcheck.timer   /etc/systemd/system/
+#   # Edit WorkingDirectory/ExecStart below to match where you cloned the repo.
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now bluebubbles-healthcheck.timer
+#
+# Check status / logs:
+#   systemctl list-timers bluebubbles-healthcheck.timer
+#   journalctl -u bluebubbles-healthcheck.service
+
+[Unit]
+Description=BlueBubbles iMessage server health check
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Update this path to wherever the repo lives on the home server.
+WorkingDirectory=/opt/angular-webstore/ops/bluebubbles-healthcheck
+ExecStart=/opt/angular-webstore/ops/bluebubbles-healthcheck/check-bluebubbles.sh
+# Run as an unprivileged user (adjust to taste).
+# User=homeserver

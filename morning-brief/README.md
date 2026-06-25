@@ -12,6 +12,8 @@ delivered every morning like the DNS Daily Report already is.
   into the spoken-word script (your Ollama step, same pattern as the DNS report).
 - **`sample-2026-06-25.md`** — a full reference output (all 7 content sections),
   generated from live data on 2026-06-25.
+- **`n8n-morning-brief.json`** — importable n8n workflow (the runnable version).
+- **`SETUP.md`** — step-by-step: stand up Kokoro, import, wire creds, activate.
 
 ## How to run it daily — recommended: n8n (mirror the DNS report)
 
@@ -55,6 +57,8 @@ file for the email.
 ## Status
 
 - ✅ Format designed and validated against a live brief (`sample-2026-06-25.md`).
-- ✅ Spec + generation prompt ready to drop into n8n.
-- ⏳ Needs from you: a TTS choice (above), and confirmation your n8n has
-  Todoist + Google Calendar credentials (it already has Gmail).
+- ✅ Spec + generation prompt ready.
+- ✅ TTS chosen: **Kokoro** (self-hosted, `kokoro-fastapi`).
+- ✅ Importable n8n workflow built (`n8n-morning-brief.json`) — see `SETUP.md`.
+- ⏳ Left to you: run the Kokoro container, import the workflow, map your
+  existing Todoist/Calendar/Gmail creds, set the Ollama/Kokoro host URLs, Activate.

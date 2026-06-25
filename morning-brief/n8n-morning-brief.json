@@ -1,0 +1,210 @@
+{
+  "name": "Morning Brief (Podcast)",
+  "meta": {
+    "templatecredsSetupCompleted": false,
+    "description": "Daily spoken-word morning brief. Mirrors the DNS Daily Report pattern: schedule -> gather (Todoist/Calendar/Gmail/weather) -> Ollama writes the script -> Kokoro TTS renders audio -> Gmail sends it. No Claude/Anthropic dependency; portable to any n8n + Ollama setup."
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "cronExpression", "expression": "10 6 * * *" }
+          ]
+        }
+      },
+      "id": "11111111-1111-1111-1111-111111111111",
+      "name": "Every morning 06:10",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-160, 400]
+    },
+    {
+      "parameters": {
+        "resource": "task",
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "filter": "(overdue | next 14 days) | p1 | p2 | p3"
+        }
+      },
+      "id": "22222222-2222-2222-2222-222222222222",
+      "name": "Todoist - tasks",
+      "type": "n8n-nodes-base.todoist",
+      "typeVersion": 2.1,
+      "position": [180, 80],
+      "credentials": {
+        "todoistApi": { "id": "REPLACE_TODOIST", "name": "Todoist account" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": { "__rl": true, "mode": "list", "value": "tomchap@gmail.com" },
+        "returnAll": true,
+        "options": {
+          "timeMin": "={{ $today.toISODate() }}T00:00:00",
+          "timeMax": "={{ $today.plus({ days: 1 }).toISODate() }}T00:00:00",
+          "singleEvents": true,
+          "orderBy": "startTime"
+        }
+      },
+      "id": "33333333-3333-3333-3333-333333333333",
+      "name": "Calendar - today",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [180, 260],
+      "credentials": {
+        "googleCalendarOAuth2Api": { "id": "REPLACE_GCAL", "name": "Google Calendar account" }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 15,
+        "simple": true,
+        "filters": {
+          "q": "in:inbox is:unread newer_than:2d -from:tomchap@gmail.com"
+        }
+      },
+      "id": "44444444-4444-4444-4444-444444444444",
+      "name": "Gmail - overnight unread",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [180, 440],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_GMAIL", "name": "Gmail account" }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 1,
+        "simple": false,
+        "filters": {
+          "q": "subject:\"DNS Daily Report\" newer_than:2d"
+        }
+      },
+      "id": "55555555-5555-5555-5555-555555555555",
+      "name": "Gmail - DNS report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [180, 620],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_GMAIL", "name": "Gmail account" }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://wttr.in/Greenville,SC?format=j1",
+        "options": {}
+      },
+      "id": "66666666-6666-6666-6666-666666666666",
+      "name": "Weather - Greenville",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [180, 800]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pull each source directly by node name (ignore the merged input).\nconst tasks    = $('Todoist - tasks').all().map(i => i.json);\nconst events   = $('Calendar - today').all().map(i => i.json);\nconst unread   = $('Gmail - overnight unread').all().map(i => i.json);\nconst dnsItems = $('Gmail - DNS report').all().map(i => i.json);\nconst weather  = $('Weather - Greenville').first().json;\n\n// --- Weather ---\nconst cc = (weather.current_condition && weather.current_condition[0]) || {};\nconst today = (weather.weather && weather.weather[0]) || {};\nconst weatherText = `High ${today.maxtempF}F / Low ${today.mintempF}F, ${(cc.weatherDesc && cc.weatherDesc[0] && cc.weatherDesc[0].value) || 'n/a'}`;\n\n// --- Calendar ---\nconst calText = events.length\n  ? events.map(e => {\n      const start = (e.start && (e.start.dateTime || e.start.date)) || '';\n      return `- ${start}  ${e.summary || '(no title)'}${e.location ? ' @ ' + e.location : ''}`;\n    }).join('\\n')\n  : '(nothing scheduled)';\n\n// --- To-dos: split into \"needs Tom\" vs \"delegatable\" ---\n// Heuristic: identity/decision/financial keywords => needs Tom; research/draft/etc => delegatable.\nconst needsTomRe = /(renew|passport|sign|verify|cancel|stop using|decide|review|confirm|attend|npn|aml)/i;\nconst pri = t => ({ 4: 0, 3: 1, 2: 2, 1: 3 }[t.priority] ?? 0); // todoist: 4=p1 highest\nconst sorted = [...tasks].sort((a, b) => pri(b) - pri(a));\nconst needsTom = sorted.filter(t => needsTomRe.test(t.content || '')).slice(0, 3);\nconst delegatable = sorted.filter(t => !needsTomRe.test(t.content || '')).slice(0, 5);\nconst fmt = t => `- [${({4:'p1',3:'p2',2:'p3',1:'p4'}[t.priority]) || 'p4'}] ${t.content}${t.due && t.due.date ? ' (due ' + t.due.date + ')' : ''}`;\n\n// --- Email ---\nconst emailText = unread.length\n  ? unread.map(m => `- From ${m.From || m.from || '?'}: ${m.Subject || m.subject || '(no subject)'} — ${(m.snippet || '').slice(0, 120)}`).join('\\n')\n  : '(quiet inbox)';\n\n// --- DNS report (strip HTML to text) ---\nconst dns = dnsItems[0] || {};\nconst dnsRaw = (dns.text || dns.textHtml || dns.html || dns.snippet || '').toString();\nconst dnsText = dnsRaw.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').slice(0, 2500) || '(no DNS report found today)';\n\n// --- Finance: derived from finance-related tasks ---\nconst financeText = tasks\n  .filter(t => /\\$|HELOC|Discover|Monarch|subscription|loan|finance|card/i.test((t.content || '') + (t.description || '')))\n  .map(t => `- ${t.content}`).join('\\n') || '(no finance tasks flagged)';\n\nconst dateStr = $today.toFormat('cccc, LLLL d, yyyy');\n\nconst bundle = `DATE: ${dateStr}\\n\\nWEATHER (Greenville, SC): ${weatherText}\\n\\nCALENDAR:\\n${calText}\\n\\nTODOS_NEED_TOM:\\n${needsTom.map(fmt).join('\\n') || '(none)'}\\n\\nTODOS_DELEGATABLE:\\n${delegatable.map(fmt).join('\\n') || '(none)'}\\n\\nEMAIL:\\n${emailText}\\n\\nFINANCE:\\n${financeText}\\n\\nDNS_REPORT:\\n${dnsText}`;\n\nconst SYSTEM = `You are the host of Tom Chapman's personal daily audio brief. Write a warm, concise, spoken-word podcast script he can listen to while getting ready.\\n\\nRules:\\n- Second person (\\\"you\\\"). Talk TO Tom.\\n- Short sentences; it is read aloud by a TTS voice. No tables, bullet symbols, markdown headers, emoji, or URLs in the spoken body. Say numbers naturally (\\\"around eighteen thousand\\\", \\\"five days out\\\").\\n- Open with the day and date. Close with a one-line sign-off naming the single most important action.\\n- 2-3 minute listen. Cut filler.\\n- Sections in order: greeting+date; weather (what it means); calendar; top 3 to-dos that need Tom (deadline-first, one why each); top 5 the assistant can do without him (flag credential-gated ones); important overnight email (only the 1-3 that matter, dismiss the rest as noise); finance snapshot (key balances, the month's move, the one highest-leverage action); DNS report (volume, devices, blocks, peak hour, any flagged anomaly); sign-off.\\n- Be honest: if a data source is empty or stale, say so briefly rather than inventing detail.\\nReturn ONLY the script.`;\n\nconst fullPrompt = SYSTEM + '\\n\\nDATA BUNDLE:\\n' + bundle;\n\nreturn [{ json: { fullPrompt, bundle, dateStr } }];"
+      },
+      "id": "77777777-7777-7777-7777-777777777777",
+      "name": "Assemble bundle + prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [560, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://OLLAMA_HOST:11434/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'qwen3:32b', stream: false, prompt: $json.fullPrompt }) }}",
+        "options": { "timeout": 180000 }
+      },
+      "id": "88888888-8888-8888-8888-888888888888",
+      "name": "Ollama - write script",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [820, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ollama /api/generate returns { response: '...' }. Strip any <think> blocks (qwen3).\nlet script = ($json.response || '').toString();\nscript = script.replace(/<think>[\\s\\S]*?<\\/think>/gi, '').trim();\nconst dateStr = $('Assemble bundle + prompt').first().json.dateStr;\nreturn [{ json: { script, dateStr } }];"
+      },
+      "id": "99999999-9999-9999-9999-999999999999",
+      "name": "Extract script",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://KOKORO_HOST:8880/v1/audio/speech",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'kokoro', voice: 'af_heart', input: $json.script, response_format: 'mp3' }) }}",
+        "options": {
+          "response": { "response": { "responseFormat": "file", "outputPropertyName": "audio" } },
+          "timeout": 120000
+        }
+      },
+      "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "name": "Kokoro - render audio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 400]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "tomchap@gmail.com",
+        "subject": "=🎙️ Morning Brief — {{ $('Extract script').item.json.dateStr }}",
+        "emailType": "text",
+        "message": "={{ $('Extract script').item.json.script }}\n\n---\nAudio attached. Generated locally with Ollama + Kokoro via n8n.",
+        "options": {
+          "attachmentsUi": {
+            "attachmentsBinary": [ { "property": "audio" } ]
+          }
+        }
+      },
+      "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "name": "Gmail - send brief",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1600, 400],
+      "credentials": {
+        "gmailOAuth2": { "id": "REPLACE_GMAIL", "name": "Gmail account" }
+      }
+    }
+  ],
+  "connections": {
+    "Every morning 06:10": {
+      "main": [[
+        { "node": "Todoist - tasks", "type": "main", "index": 0 },
+        { "node": "Calendar - today", "type": "main", "index": 0 },
+        { "node": "Gmail - overnight unread", "type": "main", "index": 0 },
+        { "node": "Gmail - DNS report", "type": "main", "index": 0 },
+        { "node": "Weather - Greenville", "type": "main", "index": 0 }
+      ]]
+    },
+    "Todoist - tasks":          { "main": [[ { "node": "Assemble bundle + prompt", "type": "main", "index": 0 } ]] },
+    "Calendar - today":         { "main": [[ { "node": "Assemble bundle + prompt", "type": "main", "index": 0 } ]] },
+    "Gmail - overnight unread": { "main": [[ { "node": "Assemble bundle + prompt", "type": "main", "index": 0 } ]] },
+    "Gmail - DNS report":       { "main": [[ { "node": "Assemble bundle + prompt", "type": "main", "index": 0 } ]] },
+    "Weather - Greenville":     { "main": [[ { "node": "Assemble bundle + prompt", "type": "main", "index": 0 } ]] },
+    "Assemble bundle + prompt": { "main": [[ { "node": "Ollama - write script", "type": "main", "index": 0 } ]] },
+    "Ollama - write script":    { "main": [[ { "node": "Extract script", "type": "main", "index": 0 } ]] },
+    "Extract script":           { "main": [[ { "node": "Kokoro - render audio", "type": "main", "index": 0 } ]] },
+    "Kokoro - render audio":    { "main": [[ { "node": "Gmail - send brief", "type": "main", "index": 0 } ]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

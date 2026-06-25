@@ -1,0 +1,7 @@
+# Kokoro model files (download via synth_local.py header, ~340MB)
+*.onnx
+voices-*.bin
+# Generated audio
+*.mp3
+*.wav
+__pycache__/
